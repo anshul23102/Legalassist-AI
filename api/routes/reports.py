@@ -144,25 +144,14 @@ async def get_report_status(
 ) -> ReportGenerationResponse:
     """
     Get status of report generation job.
-    
+
     Now uses DB record for reliable status, using stored celery_task_id
     instead of the fragile report_id-as-job_id pattern.
     """
-    
-    # Retrieve Report record from DB
+
+    # Single query to retrieve Report record with ownership validation
     db_report = get_report_by_id(db, report_id, user_id=current_user.user_id)
-    
-    if not db_report:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Report not found"
-        )
-    
-    db_report = db.query(Report).filter(
-        Report.report_id == report_id,
-        Report.user_id == current_user.user_id
-    ).first()
-    
+
     if not db_report:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

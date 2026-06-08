@@ -6,7 +6,7 @@ GET /api/v1/analyze/{job_id} - Check analysis job status
 import os
 import uuid
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, status, Depends
 from fastapi import Request
 from sqlalchemy.orm import Session
@@ -183,9 +183,17 @@ async def get_analysis_status(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> AnalysisJobResponse:
     """Get status and result of analysis job"""
-    
+
+    # Verify ownership: user can only check status of their own jobs
+    job_owner = get_job_owner(job_id)
+    if not job_owner or int(job_owner) != int(current_user.user_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access this job"
+        )
+
     status_info = TaskStatus.get_task_status(job_id)
-    
+
     return AnalysisJobResponse(
         job_id=job_id,
         status=status_info["status"],

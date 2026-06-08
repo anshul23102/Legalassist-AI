@@ -17,6 +17,9 @@ from db.crud.audit import list_audit_events, audit_events_to_csv
 
 router = APIRouter(prefix="/api/v1/audit", tags=["audit"])
 
+# Prevent query amplification attacks via unbounded limit parameter
+MAX_AUDIT_LIMIT = 1000
+
 
 @router.get("/cases/{case_id}", response_model=AuditEventListResponse, summary="View audit events for a case")
 async def get_case_audit_events(
@@ -31,7 +34,9 @@ async def get_case_audit_events(
     if current_user.role != "admin" and case.user_id != current_user.user_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Case not found")
 
-    events = list_audit_events(db, case_id=case_id, limit=limit)
+    # Cap limit to prevent query amplification attacks
+    capped_limit = min(limit, MAX_AUDIT_LIMIT)
+    events = list_audit_events(db, case_id=case_id, limit=capped_limit)
     return AuditEventListResponse(
         case_id=case_id,
         total=len(events),
@@ -61,13 +66,26 @@ async def export_case_audit_events(
     if not case:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Case not found")
 
-    events = list_audit_events(db, case_id=case_id, limit=1000)
+    # Fetch one extra record to detect truncation
+    events_plus_one = list_audit_events(db, case_id=case_id, limit=MAX_AUDIT_LIMIT + 1)
+    was_truncated = len(events_plus_one) > MAX_AUDIT_LIMIT
+    events = events_plus_one[:MAX_AUDIT_LIMIT]
+
     csv_bytes = audit_events_to_csv(events)
     filename = f"case_{case_id}_audit_trail.csv"
+
+    # Add truncation warning to CSV if applicable
+    if was_truncated:
+        csv_bytes = f"# WARNING: This export has been truncated to {MAX_AUDIT_LIMIT} records. Total available events: {len(events_plus_one)}+\n".encode() + csv_bytes
+
     return Response(
         content=csv_bytes,
         media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Audit-Truncated": str(was_truncated).lower(),
+            "X-Audit-Record-Limit": str(MAX_AUDIT_LIMIT),
+        },
     )
 
 
